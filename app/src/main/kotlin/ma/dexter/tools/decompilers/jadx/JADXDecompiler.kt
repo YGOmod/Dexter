@@ -1,5 +1,6 @@
 package ma.dexter.tools.decompilers.jadx
 
+import jadx.api.DecompilationMode
 import jadx.api.JadxArgs
 import jadx.api.JadxDecompiler
 import ma.dexter.tools.decompilers.BaseDexDecompiler
@@ -19,7 +20,11 @@ class JADXDecompiler(
             isSkipResources = true
             isRespectBytecodeAccModifiers = true
             isShowInconsistentCode = true // to avoid errors (?)
-            isFallbackMode = fallbackMode
+            decompilationMode = if (fallbackMode) {
+                DecompilationMode.FALLBACK
+            } else {
+                DecompilationMode.AUTO
+            }
         }
 
         JadxDecompiler(jadxArgs).also { jadx ->
@@ -32,7 +37,7 @@ class JADXDecompiler(
                 }
             }
 
-            if (jadx.classes.size > 0) {
+            if (jadx.classes.isNotEmpty()) {
                 return getBanner() + jadx.classes.first().code
             }
 
@@ -43,7 +48,7 @@ class JADXDecompiler(
 
     override fun getBanner() = """
             /*
-             * Decompiled with JADX v1.2.0.
+             * Decompiled with JADX v1.5.6.
              */
         """.trimIndent() + "\n"
 

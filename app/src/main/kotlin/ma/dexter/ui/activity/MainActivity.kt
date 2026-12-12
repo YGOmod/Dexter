@@ -1,11 +1,12 @@
 package ma.dexter.ui.activity
 
-import android.Manifest
+import android.content.ActivityNotFoundException
+import android.os.Build
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.core.app.ActivityCompat
 import androidx.viewpager2.widget.ViewPager2
 import com.github.angads25.filepicker.model.DialogConfigs
 import com.github.angads25.filepicker.model.DialogProperties
@@ -14,7 +15,6 @@ import com.github.zawadz88.materialpopupmenu.popupMenu
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
-import com.googlecode.d2j.dex.Dex2Asm
 import ma.dexter.R
 import ma.dexter.databinding.ActivityMainBinding
 import ma.dexter.dex.DexFactory
@@ -32,20 +32,32 @@ class MainActivity : BaseActivity() {
     private val viewModel: MainViewModel by viewModels()
     private lateinit var pagerAdapter: DexPagerAdapter
 
+    // API 26-29
+    private val legacyStorageLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if(!hasStorageAccess(this)) {
+            toast("Storage permission denied")
+        }
+    }
+
+    // API 30+
+    private val allFilesAccessLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if(!hasStorageAccess(this)) {
+            toast("All files access not granted")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        ActivityCompat.requestPermissions(
-            this, arrayOf(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ), 100
-        )
-        requestAllFilesAccessPermission(this)
-
         subtitle = "by MikeAndrson"
+
+        ensureStorageAccess()
 
         initLiveData()
         initTabs()
@@ -63,6 +75,44 @@ class MainActivity : BaseActivity() {
                 }
                 .setNegativeButton("NO", null)
                 .show()
+        }
+    }
+
+    private fun ensureStorageAccess() {
+        if(hasStorageAccess(this)) return
+
+        if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("All files access required")
+                .setMessage(
+                    "Dexter needs \"All files access\" to open and save DEX files." +
+                            "\nTap Continue to enable it"
+                )
+                .setPositiveButton("Continue") { _, _ -> launchAllFilesAccessSettings() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else {
+            legacyStorageLauncher.launch(legacyStoragePermissions)
+        }
+    }
+
+    private fun launchAllFilesAccessSettings() {
+        try {
+            allFilesAccessLauncher.launch(createAllFileAccessListIntent())
+        } catch (e: ActivityNotFoundException) {
+            try {
+                allFilesAccessLauncher.launch(createAllFileAccessListIntent())
+            } catch (err: ActivityNotFoundException) {
+                toast("Please enable \"All files access\"")
+            }
+        }
+    }
+
+    private inline fun withStorageAccess(block: () -> Unit) {
+        if (hasStorageAccess(this)) {
+            block()
+        } else {
+            ensureStorageAccess()
         }
     }
 
@@ -122,23 +172,25 @@ class MainActivity : BaseActivity() {
     }
 
     private fun openDexFiles() {
-        val properties = DialogProperties().apply {
-            root = storagePath
-            extensions = arrayOf("dex")
-            selection_mode = DialogConfigs.MULTI_MODE
-        }
-
-        FilePickerDialog(this, properties).run {
-            setTitle("Select DEX file(s)")
-            setDialogSelectionListener { dexPaths ->
-                viewModel.removeAllPageItems()
-
-                viewModel.dexProject.value =
-                    DexProject(dexPaths.map { path ->
-                        DexFactory.fromFile(File(path))
-                    })
+        withStorageAccess {
+            val properties = DialogProperties().apply {
+                root = storagePath
+                extensions = arrayOf("dex")
+                selection_mode = DialogConfigs.MULTI_MODE
             }
-            show()
+
+            FilePickerDialog(this, properties).run {
+                setTitle("Select DEX file(s)")
+                setDialogSelectionListener { dexPaths ->
+                    viewModel.removeAllPageItems()
+
+                    viewModel.dexProject.value =
+                        DexProject(dexPaths.map { path ->
+                            DexFactory.fromFile(File(path))
+                        })
+                }
+                show()
+            }
         }
     }
 
@@ -155,65 +207,70 @@ class MainActivity : BaseActivity() {
     }
 
     private fun mergeDexFiles() {
-        val properties = DialogProperties().apply {
-            root = storagePath
-            extensions = arrayOf("dex")
-            selection_mode = DialogConfigs.MULTI_MODE
-        }
-
-        FilePickerDialog(this, properties).run {
-            setTitle("Select DEX files to merge")
-            setDialogSelectionListener { paths ->
-                val mergedDexFile = File(File(paths[0]).parent, "classes_MERGED.dex")
-
-                MergeDexTask(paths, mergedDexFile)
-                    .runWithDialog(this@MainActivity, "Merging DEX files", "") {
-                        if (it.value != null) {
-                            MaterialAlertDialogBuilder(this@MainActivity)
-                                .setTitle("Merged successfully")
-                                .setMessage(it.value)
-                                .show()
-                        }
-                    }
+        withStorageAccess {
+            val properties = DialogProperties().apply {
+                root = storagePath
+                extensions = arrayOf("dex")
+                selection_mode = DialogConfigs.MULTI_MODE
             }
-            show()
+
+            FilePickerDialog(this, properties).run {
+                setTitle("Select DEX files to merge")
+                setDialogSelectionListener { paths ->
+                    val mergedDexFile = File(File(paths[0]).parent, "classes_MERGED.dex")
+
+                    MergeDexTask(paths, mergedDexFile)
+                        .runWithDialog(this@MainActivity, "Merging DEX files", "") {
+                            if (it.value != null) {
+                                MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle("Merged successfully")
+                                    .setMessage(it.value)
+                                    .show()
+                            }
+                        }
+                }
+                show()
+            }
         }
     }
 
     private fun convertDexToJar() {
-        val properties = DialogProperties().apply {
-            root = storagePath
-            extensions = arrayOf("dex")
-            selection_mode = DialogConfigs.MULTI_MODE
-        }
-
-        FilePickerDialog(this, properties).run {
-            setTitle("Select DEX file(s) to convert")
-            setDialogSelectionListener { paths ->
-                val dexFiles = paths.map(::File)
-
-                val jarFile = getFileWithUniqueName(
-                    baseName = dexFiles.first().nameWithoutExtension,
-                    extension = "jar",
-                    directory = dexFiles.first().parentFile!!,
-                )
-
-                D2JTask(dexFiles, jarFile)
-                    .runWithDialog(this@MainActivity, "Converting DEX to JAR", "") {
-                        if (it.value != null) {
-                            MaterialAlertDialogBuilder(this@MainActivity)
-                                .setTitle("Converted successfully")
-                                .setMessage(it.value)
-                                .show()
-                        }
-                    }
+        withStorageAccess {
+            val properties = DialogProperties().apply {
+                root = storagePath
+                extensions = arrayOf("dex")
+                selection_mode = DialogConfigs.MULTI_MODE
             }
-            show()
+
+            FilePickerDialog(this, properties).run {
+                setTitle("Select DEX file(s) to convert")
+                setDialogSelectionListener { paths ->
+                    val dexFiles = paths.map(::File)
+
+                    val jarFile = getFileWithUniqueName(
+                        baseName = dexFiles.first().nameWithoutExtension,
+                        extension = "jar",
+                        directory = dexFiles.first().parentFile!!,
+                    )
+
+                    D2JTask(dexFiles, jarFile)
+                        .runWithDialog(this@MainActivity, "Converting DEX to JAR", "") {
+                            if (it.value != null) {
+                                MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle("Converted successfully")
+                                    .setMessage(it.value)
+                                    .show()
+                            }
+                        }
+                }
+                show()
+            }
         }
     }
 
     private fun baksmaliDex() {
-        val properties = DialogProperties().apply {
+        withStorageAccess {
+            val properties = DialogProperties().apply {
             root = storagePath
             extensions = arrayOf("dex")
             selection_mode = DialogConfigs.SINGLE_MODE
@@ -241,6 +298,7 @@ class MainActivity : BaseActivity() {
                     }
             }
             show()
+        }
         }
     }
 

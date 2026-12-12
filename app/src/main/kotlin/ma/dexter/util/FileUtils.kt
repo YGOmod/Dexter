@@ -1,30 +1,38 @@
 package ma.dexter.util
 
-import android.content.ActivityNotFoundException
+import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import java.io.File
 
 val storagePath: File
     @Suppress("DEPRECATION")
     get() = Environment.getExternalStorageDirectory()
 
-fun requestAllFilesAccessPermission(context: Context) {
-    if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-        Intent().run {
-            action = Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
-            data = Uri.parse("package:${context.packageName}")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-
-            try {
-                context.startActivity(this)
-            } catch (ignored: ActivityNotFoundException) {}
+fun hasStorageAccess(context: Context): Boolean {
+    return if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        legacyStoragePermissions.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
     }
+}
+
+val legacyStoragePermissions = arrayOf(
+    Manifest.permission.READ_EXTERNAL_STORAGE,
+    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+)
+
+fun createAllFileAccessListIntent(): Intent {
+    return Intent(
+        Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+    )
 }
 
 /**
